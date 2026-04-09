@@ -21,7 +21,9 @@ def get_files_info(working_directory, directory="."):
             entry_path = os.path.join(target_directory_abs, filename)
             file_size = os.path.getsize(entry_path)
             is_dir = os.path.isdir(entry_path)
-            entries.append(f"- {filename}: file_size={file_size} bytes, is_dir={is_dir}")
+            entries.append(
+                f"- {filename}: file_size={file_size} bytes, is_dir={is_dir}"
+            )
 
         return "\n".join(entries)
     except OSError as error:
