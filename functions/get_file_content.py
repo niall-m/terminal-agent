@@ -27,6 +27,7 @@ def get_file_content(working_directory, file_path):
     except Exception as error:
         return f"Error: {error}"
 
+
 schema_get_file_content = types.FunctionDeclaration(
     name="get_file_content",
     description="Reads a file at a specified file path relative to the working directory, returning the file contents",
