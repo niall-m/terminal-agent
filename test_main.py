@@ -8,7 +8,7 @@ from google.genai import types
 
 from call_function import WORKING_DIRECTORY, call_function
 from call_function import available_functions
-from main import generate_content
+from main import MAX_ITERATIONS, generate_content, main
 
 
 class GenerateContentTests(unittest.TestCase):
@@ -48,11 +48,16 @@ class GenerateContentTests(unittest.TestCase):
         )
 
     def test_generate_content_prints_function_calls(self):
+        candidate_content = types.Content(
+            role="model",
+            parts=[types.Part(text="I'll inspect the project.")],
+        )
         response = SimpleNamespace(
             usage_metadata=SimpleNamespace(
                 prompt_token_count=11,
                 candidates_token_count=7,
             ),
+            candidates=[SimpleNamespace(content=candidate_content)],
             function_calls=[
                 types.FunctionCall(name="get_files_info", args={"directory": "."}),
                 types.FunctionCall(name="get_files_info", args={"directory": "pkg"}),
@@ -61,6 +66,7 @@ class GenerateContentTests(unittest.TestCase):
         )
         client = SimpleNamespace(models=Mock())
         client.models.generate_content.return_value = response
+        messages = ["message"]
 
         def fake_call_function(function_call, verbose=False):
             if verbose:
@@ -82,24 +88,33 @@ class GenerateContentTests(unittest.TestCase):
             "main.call_function", side_effect=fake_call_function
         ) as mock_call_function:
             with redirect_stdout(output):
-                generate_content(client, ["message"], verbose=False)
+                is_done = generate_content(client, messages, verbose=False)
 
         self.assertEqual(
             output.getvalue(),
             " - Calling function: get_files_info\n"
             " - Calling function: get_files_info\n",
         )
+        self.assertFalse(is_done)
         self.assertEqual(mock_call_function.call_count, 2)
+        self.assertEqual(messages[1], candidate_content)
+        self.assertEqual(messages[2].role, "user")
+        self.assertEqual(len(messages[2].parts), 2)
 
         config = client.models.generate_content.call_args.kwargs["config"]
         self.assertEqual(config.tools, [available_functions])
 
     def test_generate_content_prints_verbose_function_results(self):
+        candidate_content = types.Content(
+            role="model",
+            parts=[types.Part(text="I'll inspect the project.")],
+        )
         response = SimpleNamespace(
             usage_metadata=SimpleNamespace(
                 prompt_token_count=11,
                 candidates_token_count=7,
             ),
+            candidates=[SimpleNamespace(content=candidate_content)],
             function_calls=[
                 types.FunctionCall(name="get_files_info", args={"directory": "."}),
             ],
@@ -107,6 +122,7 @@ class GenerateContentTests(unittest.TestCase):
         )
         client = SimpleNamespace(models=Mock())
         client.models.generate_content.return_value = response
+        messages = ["message"]
 
         def fake_call_function(function_call, verbose=False):
             if verbose:
@@ -127,7 +143,7 @@ class GenerateContentTests(unittest.TestCase):
             "main.call_function", side_effect=fake_call_function
         ) as mock_call_function:
             with redirect_stdout(output):
-                generate_content(client, ["message"], verbose=True)
+                is_done = generate_content(client, messages, verbose=True)
 
         self.assertEqual(
             output.getvalue(),
@@ -136,30 +152,69 @@ class GenerateContentTests(unittest.TestCase):
             "Calling function: get_files_info({'directory': '.'})\n"
             "-> {'result': 'root'}\n",
         )
+        self.assertFalse(is_done)
         mock_call_function.assert_called_once_with(
             response.function_calls[0],
             verbose=True,
         )
+        self.assertEqual(messages[1], candidate_content)
+        self.assertEqual(messages[2].role, "user")
 
     def test_generate_content_prints_text_response_with_verbose_metadata(self):
+        candidate_content = types.Content(
+            role="model",
+            parts=[types.Part(text="hello from gemini")],
+        )
         response = SimpleNamespace(
             usage_metadata=SimpleNamespace(
                 prompt_token_count=13,
                 candidates_token_count=5,
             ),
+            candidates=[SimpleNamespace(content=candidate_content)],
             function_calls=None,
             text="hello from gemini",
         )
         client = SimpleNamespace(models=Mock())
         client.models.generate_content.return_value = response
+        messages = ["message"]
 
         output = io.StringIO()
         with redirect_stdout(output):
-            generate_content(client, ["message"], verbose=True)
+            is_done = generate_content(client, messages, verbose=True)
 
         self.assertEqual(
             output.getvalue(),
-            "Prompt tokens: 13\nResponse tokens: 5\nResponse:\nhello from gemini\n",
+            "Prompt tokens: 13\nResponse tokens: 5\nFinal response:\nhello from gemini\n",
+        )
+        self.assertTrue(is_done)
+        self.assertEqual(messages[1], candidate_content)
+
+    def test_main_exits_after_max_iterations_without_final_response(self):
+        output = io.StringIO()
+        with (
+            patch("main.load_dotenv"),
+            patch("main.os.environ.get", return_value="test-key"),
+        ):
+            with patch("main.genai.Client", return_value=SimpleNamespace()):
+                with patch(
+                    "main.generate_content", return_value=False
+                ) as mock_generate:
+                    with patch(
+                        "argparse.ArgumentParser.parse_args",
+                        return_value=SimpleNamespace(
+                            user_prompt="inspect the calculator",
+                            verbose=False,
+                        ),
+                    ):
+                        with redirect_stdout(output):
+                            with self.assertRaises(SystemExit) as exit_context:
+                                main()
+
+        self.assertEqual(exit_context.exception.code, 1)
+        self.assertEqual(mock_generate.call_count, MAX_ITERATIONS)
+        self.assertEqual(
+            output.getvalue(),
+            f"Agent did not finish within {MAX_ITERATIONS} iterations.\n",
         )
 
 
